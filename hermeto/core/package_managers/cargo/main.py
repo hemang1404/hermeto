@@ -347,15 +347,17 @@ def _find_local_packages(package_dir: RootedPath) -> dict[str, str]:
     result = {}
 
     runtime_deps = parsed_toml.get("dependencies", {})
+    dev_deps = parsed_toml.get("dev-dependencies", {})
+    build_deps = parsed_toml.get("build-dependencies", {})
     # Patched dependencies are used to override crates.io dependencies with local versions.
     # This is useful for development purposes or quick bug fixes.
     # https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html
     patched_deps = parsed_toml.get("patch", {}).get("crates-io", {})
-    all_deps = {**runtime_deps, **patched_deps}
 
-    for name, dep_info in all_deps.items():
-        if isinstance(dep_info, dict) and "path" in dep_info:
-            result[name] = dep_info["path"]
+    for deps in (runtime_deps, dev_deps, build_deps, patched_deps):
+        for name, dep_info in deps.items():
+            if isinstance(dep_info, dict) and "path" in dep_info:
+                result[name] = dep_info["path"]
 
     return result
 

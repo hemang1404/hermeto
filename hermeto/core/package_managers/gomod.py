@@ -34,6 +34,7 @@ from hermeto.core.errors import (
     LockfileNotFound,
     PackageManagerError,
     PackageRejected,
+    PathOutsideRoot,
     UnexpectedFormat,
 )
 from hermeto.core.models.input import Mode, Request
@@ -861,7 +862,7 @@ def _get_gomod_version(go_mod_file: RootedPath) -> tuple[str | None, str | None]
     # - 'go 1.21.0'
     # - '   go 1.21.0rc4'
     # - 'go 1.21beta1//commentary'
-    version_str_regex = r"(?P<ver>\d+\.\d+(:?\.\d+)?(?:[a-zA-Z]+\d+)?)"
+    version_str_regex = r"(?P<ver>\d+\.\d+(?:\.\d+)?(?:(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)|(?:[a-zA-Z]+\d+))?)"
     post_version_chars_regex = r"\s*(?:\/\/.*)?"
     go_version_regex = rf"^\s*go\s+{version_str_regex}{post_version_chars_regex}$"
     toolchain_version_regex = rf"^\s*toolchain\s+go{version_str_regex}{post_version_chars_regex}$"
@@ -1833,4 +1834,8 @@ def _get_go_work_path(go: Go, app_dir: RootedPath) -> RootedPath | None:
         return None
 
     # make sure that the path to go.work is within the request's root
-    return app_dir.join_within_root(go_work_file)
+    try:
+        return app_dir.join_within_root(go_work_file)
+    except PathOutsideRoot:
+        log.warning("go.work file at %s is outside the source root, ignoring it.", go_work_file)
+        return None
