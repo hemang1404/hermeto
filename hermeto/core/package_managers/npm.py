@@ -21,7 +21,7 @@ from hermeto.core.errors import (
     UnexpectedFormat,
     UnsupportedFeature,
 )
-from hermeto.core.models.input import Request
+from hermeto.core.models.input import Request, SSLOptions
 from hermeto.core.models.output import ProjectFile, RequestOutput
 from hermeto.core.models.property_semantics import PropertySet
 from hermeto.core.models.sbom import (
@@ -31,7 +31,7 @@ from hermeto.core.models.sbom import (
     ExternalReference,
     create_backend_annotation,
 )
-from hermeto.core.package_managers.general import async_download_files
+from hermeto.core.package_managers.general import async_download_files, get_ssl_context
 from hermeto.core.rooted_path import RootedPath
 from hermeto.core.scm import RepoID, clone_as_tarball, get_repo_id
 
@@ -512,7 +512,9 @@ def _patch_url_to_point_to_a_proxy(url: NormalizedUrl, proxy_url: ProxyUrl) -> N
     return NormalizedUrl(s_proxy_url + url_path)
 
 
-async def _async_download_tar(files_to_download_list: list[dict[str, dict[str, Any]]]) -> None:
+async def _async_download_tar(
+    files_to_download_list: list[dict[str, dict[str, Any]]], ssl_options: SSLOptions | None = None
+) -> None:
     ftdl = [e for e in files_to_download_list if e]
     if not ftdl:
         return
@@ -520,13 +522,19 @@ async def _async_download_tar(files_to_download_list: list[dict[str, dict[str, A
     # through a proxy.
     auth = lambda ftd: next(iter(ftd.values()))["proxy_auth"]
     ftd = lambda ftd: {it["fetch_url"]: it["download_path"] for it in ftd.values()}
-    adf = partial(async_download_files, concurrency_limit=get_config().runtime.concurrency_limit)
+    adf = partial(
+        async_download_files,
+        concurrency_limit=get_config().runtime.concurrency_limit,
+        ssl_context=get_ssl_context(ssl_options) if ssl_options else None,
+    )
 
     await asyncio.gather(*[adf(files_to_download=ftd(f), auth=auth(f)) for f in ftdl])
 
 
 def _get_npm_dependencies(
-    download_dir: RootedPath, deps_to_download: dict[str, dict[str, str | None]]
+    download_dir: RootedPath,
+    deps_to_download: dict[str, dict[str, str | None]],
+    ssl_options: SSLOptions | None = None,
 ) -> dict[NormalizedUrl, RootedPath]:
     """
     Download npm dependencies.
@@ -595,7 +603,9 @@ def _get_npm_dependencies(
     files_with_auth = {k: v for k, v in files_to_download.items() if v["proxy_auth"] is not None}
     files_without_auth = {k: v for k, v in files_to_download.items() if v["proxy_auth"] is None}
 
-    asyncio.run(_async_download_tar([files_with_auth, files_without_auth]))
+    asyncio.run(
+        _async_download_tar([files_with_auth, files_without_auth], ssl_options=ssl_options)
+    )
 
     # Check integrity of downloaded packages
     for url, item in files_to_download.items():
@@ -729,7 +739,10 @@ def fetch_npm_source(request: Request) -> RequestOutput:
     npm_deps_dir.path.mkdir(parents=True, exist_ok=True)
 
     for package in request.npm_packages:
-        info = _resolve_npm(request.source_dir.join_within_root(package.path), npm_deps_dir)
+        ssl_options = package.options.ssl if package.options and package.options.ssl else None
+        info = _resolve_npm(
+            request.source_dir.join_within_root(package.path), npm_deps_dir, ssl_options
+        )
         component_info.append(info["package"])
 
         for dependency in info["dependencies"]:
@@ -750,7 +763,9 @@ def fetch_npm_source(request: Request) -> RequestOutput:
     )
 
 
-def _resolve_npm(pkg_path: RootedPath, npm_deps_dir: RootedPath) -> ResolvedNpmPackage:
+def _resolve_npm(
+    pkg_path: RootedPath, npm_deps_dir: RootedPath, ssl_options: SSLOptions | None = None
+) -> ResolvedNpmPackage:
     """Resolve and fetch npm dependencies for the given package.
 
     :param pkg_path: the path to the directory containing npm-shrinkwrap.json or package-lock.json
@@ -789,7 +804,7 @@ def _resolve_npm(pkg_path: RootedPath, npm_deps_dir: RootedPath) -> ResolvedNpmP
     # Download dependencies via resolved URLs and return download_paths for updating
     # package-lock.json with local file paths
     download_paths = _get_npm_dependencies(
-        npm_deps_dir, package_lock.get_dependencies_to_download()
+        npm_deps_dir, package_lock.get_dependencies_to_download(), ssl_options
     )
 
     # Update package-lock.json, package.json(s) files with local paths to dependencies and store them as ProjectFiles

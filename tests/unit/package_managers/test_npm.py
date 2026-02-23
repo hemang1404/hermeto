@@ -2072,3 +2072,55 @@ def test_npm_proxy_url_gets_substituted_for_registry_hosts(
     for call in mock_async_download_files.mock_calls:
         location = next(iter(call.kwargs["files_to_download"].keys()))
         assert location.startswith(proxy_url), msg
+
+@mock.patch("hermeto.core.package_managers.npm.create_backend_annotation")
+@mock.patch("hermeto.core.package_managers.npm._resolve_npm")
+def test_fetch_npm_source_with_ssl_options(
+    mock_resolve_npm: mock.Mock,
+    mock_create_annotation: mock.Mock,
+    rooted_tmp_path: RootedPath,
+) -> None:
+    source_dir = rooted_tmp_path
+    output_dir = rooted_tmp_path.join_within_root("output")
+    packages = [
+        {
+            "type": "npm",
+            "path": ".",
+            "options": {"ssl": {"ssl_verify": False}},
+        }
+    ]
+    # Create directory for package path
+    (source_dir.path / ".").mkdir(exist_ok=True)
+
+    request = Request(source_dir=source_dir, output_dir=output_dir, packages=packages)
+
+    mock_resolve_npm.return_value = {
+        "package": {
+             "name": "foo",
+             "version": "1.0.0",
+             "purl": "pkg:npm/foo@1.0.0",
+             "bundled": False,
+             "dev": False,
+             "missing_hash_in_file": None,
+             "external_refs": None,
+        },
+        "dependencies": [],
+        "projectfiles": [],
+    }
+
+    mock_annotation = Annotation(
+        subjects=set(),
+        annotator={"organization": {"name": "red hat"}},
+        timestamp="2026-01-01T00:00:00Z",
+        text="hermeto:backend:npm",
+    )
+    mock_create_annotation.return_value = mock_annotation
+
+    fetch_npm_source(request)
+
+    ssl_options = request.npm_packages[0].options.ssl
+    mock_resolve_npm.assert_called_once_with(
+        request.source_dir.join_within_root("."),
+        request.output_dir.join_within_root("deps", "npm"),
+        ssl_options
+    )

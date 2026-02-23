@@ -341,7 +341,7 @@ class TestDownload:
 
         download_path = download_info["path"]
         mock_download_file.assert_called_once_with(
-            original_url, download_path, insecure=host_is_trusted
+            original_url, download_path, insecure=host_is_trusted, ssl_options=None
         )
 
     @pytest.mark.parametrize(
@@ -826,7 +826,9 @@ class TestDownload:
         # </call>
 
         # <check calls that must always be made>
-        mock_download_url_package.assert_called_once_with(url_req, pip_deps, set(trusted_hosts))
+        mock_download_url_package.assert_called_once_with(
+            url_req, pip_deps, set(trusted_hosts), None
+        )
         # </check calls that must always be made>
 
         # <check calls to checksum verification method>
@@ -1470,13 +1472,13 @@ def test_fetch_pip_source(
 
     if n_pip_packages == 1:
         mock_resolve_pip.assert_any_call(
-            source_dir, output_dir, [Path("requirements.txt")], None, None
+            source_dir, output_dir, [Path("requirements.txt")], None, None, None
         )
         mock_replace_requirements.assert_any_call("/package_a/requirements.txt")
         mock_replace_requirements.assert_any_call("/package_a/requirements-build.txt")
     if n_pip_packages == 2:
         mock_resolve_pip.assert_any_call(
-            source_dir.join_within_root("foo"), output_dir, None, [], None
+            source_dir.join_within_root("foo"), output_dir, None, [], None, None
         )
         mock_replace_requirements.assert_any_call("/package_b/requirements.txt")
 

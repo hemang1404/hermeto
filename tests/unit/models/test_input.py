@@ -38,11 +38,11 @@ class TestPackageInput:
         [
             (
                 {"type": "gomod"},
-                {"type": "gomod", "path": Path(".")},
+                {"type": "gomod", "path": Path("."), "options": None},
             ),
             (
                 {"type": "gomod", "path": "./some/path"},
-                {"type": "gomod", "path": Path("some/path")},
+                {"type": "gomod", "path": Path("some/path"), "options": None},
             ),
             (
                 {"type": "pip"},
@@ -53,6 +53,7 @@ class TestPackageInput:
                     "requirements_build_files": None,
                     "allow_binary": False,
                     "binary": None,
+                    "options": None,
                 },
             ),
             (
@@ -76,6 +77,30 @@ class TestPackageInput:
                         "abi": BINARY_FILTER_ALL,
                         "platform": None,
                         "packages": BINARY_FILTER_ALL,
+                    },
+                    "options": None,
+                },
+            ),
+            (
+                {
+                    "type": "pip",
+                    "options": {"ssl": {"ssl_verify": 0}},
+                },
+                {
+                    "type": "pip",
+                    "path": Path("."),
+                    "requirements_files": None,
+                    "requirements_build_files": None,
+                    "allow_binary": False,
+                    "binary": None,
+                    "options": {
+                        "dnf": None,
+                        "ssl": {
+                            "ca_bundle": None,
+                            "client_cert": None,
+                            "client_key": None,
+                            "ssl_verify": False,
+                        },
                     },
                 },
             ),
@@ -192,6 +217,7 @@ class TestPackageInput:
                         "platform": None,
                         "packages": "numpy,pandas",
                     },
+                    "options": None,
                 },
                 id="pip_with_binary_filters",
             ),
@@ -211,6 +237,7 @@ class TestPackageInput:
                         "platform": "x86_64-linux,universal-darwin",
                         "packages": "nokogiri,ffi",
                     },
+                    "options": None,
                 },
                 id="bundler_with_binary_filters",
             ),
@@ -397,10 +424,10 @@ class TestRequest:
             "source_dir": RootedPath(tmp_path),
             "output_dir": RootedPath(tmp_path),
             "packages": [
-                {"type": "gomod", "path": Path(".")},
-                {"type": "gomod", "path": Path("subpath")},
-                {"type": "npm", "path": Path(".")},
-                {"type": "npm", "path": Path("subpath")},
+                {"type": "gomod", "path": Path("."), "options": None},
+                {"type": "gomod", "path": Path("subpath"), "options": None},
+                {"type": "npm", "path": Path("."), "options": None},
+                {"type": "npm", "path": Path("subpath"), "options": None},
                 {
                     "type": "pip",
                     "path": Path("."),
@@ -408,6 +435,7 @@ class TestRequest:
                     "requirements_build_files": [],
                     "allow_binary": False,
                     "binary": None,
+                    "options": None,
                 },
             ],
             "flags": frozenset(),

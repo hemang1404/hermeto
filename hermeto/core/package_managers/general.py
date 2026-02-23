@@ -12,6 +12,7 @@ from requests.auth import AuthBase
 
 from hermeto.core.config import get_config
 from hermeto.core.errors import FetchError
+from hermeto.core.models.input import SSLOptions
 from hermeto.core.http_requests import (
     DEFAULT_RETRY_OPTIONS,
     SAFE_REQUEST_METHODS,
@@ -30,6 +31,7 @@ def download_binary_file(
     auth: AuthBase | None = None,
     insecure: bool = False,
     chunk_size: int = 8192,
+    ssl_options: SSLOptions | None = None,
 ) -> None:
     """
     Download a binary file (such as a TAR archive) from a URL.
@@ -43,9 +45,22 @@ def download_binary_file(
     """
     config = get_config()
     timeout = (config.http.connect_timeout, config.http.read_timeout)
+
+    verify: bool | str = not insecure
+    cert: tuple[str, str] | None = None
+
+    if ssl_options:
+        if not ssl_options.ssl_verify:
+            verify = False
+        elif ssl_options.ca_bundle:
+            verify = ssl_options.ca_bundle
+
+        if ssl_options.client_cert and ssl_options.client_key:
+            cert = (ssl_options.client_cert, ssl_options.client_key)
+
     try:
         resp = pkg_requests_session.get(
-            url, stream=True, verify=not insecure, auth=auth, timeout=timeout
+            url, stream=True, verify=verify, auth=auth, timeout=timeout, cert=cert
         )
         resp.raise_for_status()
     except requests.RequestException as e:
@@ -223,3 +238,35 @@ def extract_git_info(vcs_url: str) -> dict[str, Any]:
         "namespace": namespace,
         "repo": repo,
     }
+
+
+def get_ssl_context(ssl_options: SSLOptions) -> ssl.SSLContext:
+    log.debug(f"Creating SSL context for: '{ssl_options}'")
+    client_cert = ssl_options.client_cert
+    client_key = ssl_options.client_key
+    ca_bundle = ssl_options.ca_bundle
+    ssl_verify = ssl_options.ssl_verify
+
+    ssl_ctx = ssl.create_default_context()
+
+    if client_cert is None and client_key is None:
+        log.debug("No client certificates will be used.")
+    elif client_cert and client_key:
+        # can't use plain 'else' due to mypy complaining about arg nr. 1 being optional/positional
+        log.info("Using client certificate auth.")
+        ssl_ctx.load_cert_chain(client_cert, client_key)
+
+    if ca_bundle is not None:
+        log.debug("Using custom CA bundle.")
+        ssl_ctx.load_verify_locations(ca_bundle)
+
+    if not ssl_verify:
+        log.warning(
+            "Disabling SSL certificate and hostname verification. This is insecure and should not be used except for testing."
+        )
+        # required for verify_mode = ssl.CERT_NONE
+        ssl_ctx.check_hostname = False
+
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+
+    return ssl_ctx
