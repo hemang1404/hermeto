@@ -46,7 +46,9 @@ def test_download_binary_file(
     )
 
     assert download_path.read_bytes() == content
-    mock_get.assert_called_with(url, stream=True, verify=not insecure, auth=auth, timeout=timeout)
+    mock_get.assert_called_with(
+        url, stream=True, verify=not insecure, auth=auth, timeout=timeout, cert=None
+    )
     mock_response.iter_content.assert_called_with(chunk_size=chunk_size)
 
 

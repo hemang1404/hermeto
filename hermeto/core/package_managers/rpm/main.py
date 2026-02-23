@@ -24,7 +24,7 @@ from hermeto.core.errors import (
 from hermeto.core.models.input import ExtraOptions, Request, RpmBinaryFilters, SSLOptions
 from hermeto.core.models.output import RequestOutput
 from hermeto.core.models.sbom import Component, Property, create_backend_annotation
-from hermeto.core.package_managers.general import async_download_files
+from hermeto.core.package_managers.general import async_download_files, get_ssl_context
 from hermeto.core.package_managers.rpm.binary_filters import RPMArchitectureFilter
 from hermeto.core.package_managers.rpm.redhat import RedhatRpmsLock
 from hermeto.core.rooted_path import RootedPath
@@ -367,7 +367,7 @@ def _download(
             async_download_files(
                 files,
                 get_config().runtime.concurrency_limit,
-                ssl_context=_get_ssl_context(ssl_options=ssl_options) if ssl_options else None,
+                ssl_context=get_ssl_context(ssl_options=ssl_options) if ssl_options else None,
             )
         )
     return metadata
@@ -524,33 +524,3 @@ def _generate_repofiles(
                 repofile.write(f)
 
 
-def _get_ssl_context(ssl_options: SSLOptions) -> ssl.SSLContext:
-    log.debug(f"Creating SSL context for: '{ssl_options}'")
-    client_cert = ssl_options.client_cert
-    client_key = ssl_options.client_key
-    ca_bundle = ssl_options.ca_bundle
-    ssl_verify = ssl_options.ssl_verify
-
-    ssl_ctx = ssl.create_default_context()
-
-    if client_cert is None and client_key is None:
-        log.debug("No client certificates will be used.")
-    elif client_cert and client_key:
-        # can't use plain 'else' due to mypy complaining about arg nr. 1 being optional/positional
-        log.info("Using client certificate auth.")
-        ssl_ctx.load_cert_chain(client_cert, client_key)
-
-    if ca_bundle is not None:
-        log.debug("Using custom CA bundle.")
-        ssl_ctx.load_verify_locations(ca_bundle)
-
-    if not ssl_verify:
-        log.warning(
-            "Disabling SSL certificate and hostname verification. This is insecure and should not be used except for testing."
-        )
-        # required for verify_mode = ssl.CERT_NONE
-        ssl_ctx.check_hostname = False
-
-        ssl_ctx.verify_mode = ssl.CERT_NONE
-
-    return ssl_ctx

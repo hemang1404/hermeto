@@ -15,7 +15,7 @@ from packaging.utils import canonicalize_name
 from hermeto.core.checksum import ChecksumInfo, must_match_any_checksum
 from hermeto.core.config import get_config
 from hermeto.core.errors import LockfileNotFound, PackageRejected, UnsupportedFeature
-from hermeto.core.models.input import PipBinaryFilters, Request
+from hermeto.core.models.input import PipBinaryFilters, Request, SSLOptions
 from hermeto.core.models.output import EnvironmentVariable, ProjectFile, RequestOutput
 from hermeto.core.models.property_semantics import PropertySet
 from hermeto.core.models.sbom import Component, create_backend_annotation
@@ -23,6 +23,7 @@ from hermeto.core.package_managers.general import (
     async_download_files,
     download_binary_file,
     extract_git_info,
+    get_ssl_context,
 )
 from hermeto.core.package_managers.pip.package_distributions import (
     DistributionPackageInfo,
@@ -65,12 +66,14 @@ def fetch_pip_source(request: Request) -> RequestOutput:
 
     for package in request.pip_packages:
         package_path = request.source_dir.join_within_root(package.path)
+        ssl_options = package.options.ssl if package.options and package.options.ssl else None
         info = _resolve_pip(
             package_path,
             request.output_dir,
             package.requirements_files,
             package.requirements_build_files,
             package.binary,
+            ssl_options,
         )
         purl = _generate_purl_main_package(info["package"], package_path)
         components.append(
@@ -315,6 +318,7 @@ def _process_pypi_req(
     index_url: str,
     pip_deps_dir: RootedPath,
     binary_filters: PipBinaryFilters | None = None,
+    ssl_options: SSLOptions | None = None,
 ) -> list[dict[str, Any]]:
     download_infos: list[dict[str, Any]] = []
 
@@ -323,7 +327,13 @@ def _process_pypi_req(
     )
 
     files: dict[str, StrPath] = {dpi.url: dpi.path for dpi in artifacts if not dpi.path.exists()}
-    asyncio.run(async_download_files(files, get_config().runtime.concurrency_limit))
+    asyncio.run(
+        async_download_files(
+            files,
+            get_config().runtime.concurrency_limit,
+            ssl_context=get_ssl_context(ssl_options) if ssl_options else None,
+        )
+    )
 
     for artifact in artifacts:
         download_infos.append(
@@ -353,10 +363,11 @@ def _process_vcs_req(
 def _process_url_req(
     req: PipRequirement, pip_deps_dir: RootedPath, trusted_hosts: set[str], **kwargs: Any
 ) -> dict[str, Any]:
+    ssl_options = kwargs.pop("ssl_options", None)
     result = _process_req(
         req,
         pip_deps_dir=pip_deps_dir,
-        download_info=_download_url_package(req, pip_deps_dir, trusted_hosts),
+        download_info=_download_url_package(req, pip_deps_dir, trusted_hosts, ssl_options),
         **kwargs,
     )
     if req.url.endswith(WHEEL_FILE_EXTENSION):
@@ -369,6 +380,7 @@ def _download_dependencies(
     output_dir: RootedPath,
     requirements_file: PipRequirementsFile,
     binary_filters: PipBinaryFilters | None = None,
+    ssl_options: SSLOptions | None = None,
 ) -> list[dict[str, Any]]:
     """
     Download artifacts of all dependency packages in a requirements.txt file.
@@ -415,6 +427,7 @@ def _download_dependencies(
                 index_url=options["index_url"] or pypi_simple.PYPI_SIMPLE_ENDPOINT,
                 pip_deps_dir=pip_deps_dir,
                 binary_filters=binary_filters,
+                ssl_options=ssl_options,
             )
             processed.extend(download_infos)
         elif req.kind == "vcs":
@@ -430,6 +443,7 @@ def _download_dependencies(
                 requirements_file=requirements_file,
                 pip_deps_dir=pip_deps_dir,
                 trusted_hosts=trusted_hosts,
+                ssl_options=ssl_options,
             )
             processed.append(download_info)
         else:
@@ -465,7 +479,10 @@ def _download_vcs_package(requirement: PipRequirement, pip_deps_dir: RootedPath)
 
 
 def _download_url_package(
-    requirement: PipRequirement, pip_deps_dir: RootedPath, trusted_hosts: set[str]
+    requirement: PipRequirement,
+    pip_deps_dir: RootedPath,
+    trusted_hosts: set[str],
+    ssl_options: SSLOptions | None = None,
 ) -> dict[str, Any]:
     """
     Download a Python package from a URL.
@@ -490,7 +507,9 @@ def _download_url_package(
     else:
         insecure = False
 
-    download_binary_file(requirement.url, download_to.path, insecure=insecure)
+    download_binary_file(
+        requirement.url, download_to.path, insecure=insecure, ssl_options=ssl_options
+    )
 
     if "cachito_hash" in requirement.qualifiers:
         url_with_hash = requirement.url
@@ -524,6 +543,7 @@ def _download_from_requirement_files(
     output_dir: RootedPath,
     files: list[RootedPath],
     binary_filters: PipBinaryFilters | None = None,
+    ssl_options: SSLOptions | None = None,
 ) -> list[dict[str, Any]]:
     """
     Download dependencies listed in the requirement files.
@@ -543,7 +563,9 @@ def _download_from_requirement_files(
                 solution="Please check that you have specified correct requirements file paths",
             )
         requirements.extend(
-            _download_dependencies(output_dir, PipRequirementsFile(req_file), binary_filters)
+            _download_dependencies(
+                output_dir, PipRequirementsFile(req_file), binary_filters, ssl_options
+            )
         )
 
     return requirements
@@ -568,6 +590,7 @@ def _resolve_pip(
     requirement_files: list[Path] | None = None,
     build_requirement_files: list[Path] | None = None,
     binary_filters: PipBinaryFilters | None = None,
+    ssl_options: SSLOptions | None = None,
 ) -> dict[str, Any]:
     """
     Resolve and fetch pip dependencies for the given pip application.
@@ -601,9 +624,11 @@ def _resolve_pip(
     resolved_req_files = resolve_req_files(requirement_files, False)
     resolved_build_req_files = resolve_req_files(build_requirement_files, True)
 
-    requires = _download_from_requirement_files(output_dir, resolved_req_files, binary_filters)
+    requires = _download_from_requirement_files(
+        output_dir, resolved_req_files, binary_filters, ssl_options
+    )
     build_requires = _download_from_requirement_files(
-        output_dir, resolved_build_req_files, binary_filters
+        output_dir, resolved_build_req_files, binary_filters, ssl_options
     )
 
     if get_config().pip.ignore_dependencies_crates:
